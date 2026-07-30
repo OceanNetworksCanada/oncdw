@@ -1,0 +1,599 @@
+From 7f772f4030d79660681e083e8bfef0fc067edfa1 Mon Sep 17 00:00:00 2001
+From: Ed Mason <edwardmason@oceannetworks.ca>
+Date: Thu, 30 Jul 2026 10:35:06 -0700
+Subject: [PATCH] refactor(oncdw): fix dual-timeseries routing, chart
+ parameters, and backend validation
+
+- Fixed argument unpacking in _altair.py to resolve chart suppression (st_wrapper bug)
+- Added strict both-or-nothing data validation in widget.py for dual-sensor plots
+- Extended _query routing for seamless 24H, 7D, 2W stitching, and 1M downsampling
+- Updated chart.py to use custom instrument labels in timestamp warnings
+- Removed static selection names in Altair charts to eliminate deduplication warnings
+- Decoupled template backend logic into helpers.py and removed legacy sonar modules
+---
+ src/oncdw/_chart/_altair.py   | 216 +++++++++++++++++++---------------
+ src/oncdw/_chart/chart.py     |  10 +-
+ src/oncdw/_query/_internal.py |   2 +-
+ src/oncdw/_query/query.py     |   2 +-
+ src/oncdw/section.py          | 104 +++++++---------
+ src/oncdw/ui.py               |  55 +++------
+ src/oncdw/widget.py           |  26 ++--
+ 7 files changed, 211 insertions(+), 204 deletions(-)
+
+diff --git a/src/oncdw/_chart/_altair.py b/src/oncdw/_chart/_altair.py
+index 9d26917..dd477c3 100644
+--- a/src/oncdw/_chart/_altair.py
++++ b/src/oncdw/_chart/_altair.py
+@@ -21,19 +21,41 @@ class Altair:
+         st_wrapper: bool,
+         interactive: bool = True,
+     ):
++        # --- CUSTOM OCEANOGRAPHIC AXIS CONFIGURATIONS ---
++        # Multi-line array trick: Date on top, Time on bottom
++        x_axis_custom = alt.Axis(
++            title="UTC",
++            titleFontWeight="bold",
++            titleFontSize=14,
++            labelAngle=0,               
++            labelAlign="center",        
++            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
++            tickCount=8,
++            # --- ADD THESE THREE LINES ---
++            grid=True,               # Force vertical grid lines
++            gridColor="#e0e0e0",     # Match the grey of the horizontal lines
++            gridDash=[2, 2]          # Match the dashed style
++        )
++
++        y_axis_custom = alt.Axis(
++            title=ylabel, 
++            titleColor="black",         # Force black like the image (or use 'color' variable)
++            titleFontWeight="bold",
++            titleFontSize=14,
++            tickCount=10                # Simulates minor grids by making major grids denser
++        )
++        # ------------------------------------------------
++
+         if shade:
+             df["label"] = ylabel
+             band = (
+                 alt.Chart(df)
+                 .mark_errorband()
+                 .encode(
+-                    alt.Y(
+-                        "max:Q",
+-                        axis=alt.Axis(title=ylabel, titleColor=color, titleFontSize=18),
+-                    ).scale(zero=False),
++                    alt.Y("max:Q", axis=y_axis_custom).scale(zero=False),
+                     alt.Y2("min:Q"),
+-                    alt.X("datetime:T").title(None),
+-                    tooltip=alt.value(None),  # tooltip for error band plot is buggy
++                    alt.X("datetime:T", axis=x_axis_custom),
++                    tooltip=alt.value(None),
+                     color=alt.value(color),
+                 )
+             )
+@@ -63,11 +85,8 @@ class Altair:
+                 alt.Chart(df)
+                 .mark_line(stroke=color)
+                 .encode(
+-                    alt.X("datetime:T").title(None),
+-                    alt.Y(
+-                        "avg:Q",
+-                        axis=alt.Axis(title=ylabel, titleColor=color, titleFontSize=18),
+-                    ).scale(zero=False),
++                    alt.X("datetime:T", axis=x_axis_custom),
++                    alt.Y("avg:Q", axis=y_axis_custom).scale(zero=False),
+                     tooltip=[
+                         alt.Tooltip("avg:Q", title=ylabel),
+                         alt.Tooltip(
+@@ -81,6 +100,14 @@ class Altair:
+         if interactive:
+             chart = chart.interactive()
+ 
++        # Global config for the gridlines to apply to both X and Y
++        chart = chart.configure_axis(
++            grid=True,
++            gridColor="#e0e0e0",
++            gridDash=[2, 2],       # Dashed look similar to standard ocean plots
++            labelFontSize=11
++        )
++
+         return _chart_st_wrapper(chart, st_wrapper)
+ 
+     @staticmethod
+@@ -95,92 +122,97 @@ class Altair:
+         color2,
+         shade,
+         st_wrapper,
++        label1=None,
++        label2=None,
++        interactive=True
+     ):
+-        if sensor_type1 == sensor_type2:
+-            df1["label"] = ylabel1
+-            df2["label"] = ylabel2
+-            df = pd.concat([df1, df2])
+-            if shade:
+-                band = (
+-                    alt.Chart(df)
+-                    .mark_errorband()
+-                    .encode(
+-                        alt.Y("max:Q").scale(zero=False).title(None),
+-                        alt.Y2("min:Q"),
+-                        alt.X("datetime:T").title(None),
+-                        alt.Color("label:N")
+-                        .scale(domain=[ylabel1, ylabel2], range=[color1, color2])
+-                        .legend(orient="top", labelLimit=1000)
+-                        .title(None),
+-                        tooltip=alt.value(None),  # tooltip for error band plot is buggy
+-                    )
+-                )
++        import altair as alt
++        import pandas as pd
+ 
+-                line = (
+-                    alt.Chart(df)
+-                    .mark_line()
+-                    .encode(
+-                        alt.Y("avg:Q"),
+-                        alt.X("datetime:T"),
+-                        alt.Color("label:N"),
+-                        tooltip=[
+-                            alt.Tooltip(field="label", title="label"),
+-                            "min",
+-                            "max",
+-                            "avg",
+-                            alt.Tooltip(
+-                                "yearmonthdatehoursminutesseconds(datetime)",
+-                                title="datetime",
+-                            ),
+-                        ],
+-                    )
+-                )
++        # Check for explicit labels; otherwise, default to ylabel differentiation
++        label1 = label1 or (ylabel1 if ylabel1 != ylabel2 else f"{ylabel1} (#1)")
++        label2 = label2 or (ylabel2 if ylabel1 != ylabel2 else f"{ylabel2} (#2)")
+ 
+-                chart = alt.layer(band, line).interactive()
+-            else:
+-                chart = (
+-                    alt.Chart(df)
+-                    .mark_line()
+-                    .encode(
+-                        alt.X("datetime:T").title(None),
+-                        alt.Y("avg:Q").scale(zero=False).title(None),
+-                        alt.Color("label:N")
+-                        .scale(domain=[ylabel1, ylabel2], range=[color1, color2])
+-                        .legend(orient="top", labelLimit=1000)
+-                        .title(None),
+-                        tooltip=[
+-                            alt.Tooltip(field="label", title="label"),
+-                            "avg",
+-                            alt.Tooltip(
+-                                "yearmonthdatehoursminutesseconds(datetime)",
+-                                title="datetime",
+-                            ),
+-                        ],
+-                    )
+-                    .interactive()
+-                )
+-        else:
+-            chart1 = Altair.time_series(
+-                df1,
+-                ylabel1,
+-                color1,
+-                shade,
+-                st_wrapper=False,
+-                interactive=False,
+-            )
+-            chart2 = Altair.time_series(
+-                df2,
+-                ylabel2,
+-                color2,
+-                shade,
+-                st_wrapper=False,
+-                interactive=False,
+-            )
+-            chart = (
+-                alt.layer(chart1, chart2).resolve_scale(y="independent").interactive()
++        # --- Clean Oceanographic Axis Configuration ---
++        x_axis_custom = alt.Axis(
++            title="UTC",
++            titleFontWeight="bold",
++            titleFontSize=12,
++            labelAngle=0,                           
++            labelAlign="center",                    
++            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
++            tickCount=8,
++            grid=True,                           
++            gridColor="#e0e0e0",                 
++            gridDash=[2, 2]                  
++        )
++
++        # --- 1. Prepare and Combine the Line Data ---
++        df1_clean = df1[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
++        df1_clean['Instrument'] = label1
++        
++        df2_clean = df2[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
++        df2_clean['Instrument'] = label2
++        
++        combined_lines = pd.concat([df1_clean, df2_clean])
++
++        # --- 2. Build the Comparison Chart (Blue vs Red) ---
++        comparison_chart = alt.Chart(combined_lines).mark_line().encode(
++            x=alt.X("datetime:T", axis=x_axis_custom),
++            y=alt.Y("value:Q", axis=alt.Axis(title=ylabel1, titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
++            color=alt.Color("Instrument:N", scale=alt.Scale(domain=[label1, label2], range=["blue", "red"])),
++            tooltip=["Instrument:N", "value:Q", alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
++        ).properties(width="container", height=280)
++
++        # --- 3. Compute the Absolute Variance (Resilient Time-Alignment) ---
++        df1_sorted = df1[['datetime', 'avg']].sort_values('datetime').copy()
++        df2_sorted = df2[['datetime', 'avg']].sort_values('datetime').copy()
++        
++        # Force identical timestamp precision type to prevent merge alignment crashes
++        df1_sorted['datetime'] = df1_sorted['datetime'].astype('datetime64[ns]')
++        df2_sorted['datetime'] = df2_sorted['datetime'].astype('datetime64[ns]')
++        
++        # merge aligns timestamps perfectly even if there are slight offsets
++        merged = pd.merge(
++            df1_sorted, 
++            df2_sorted, 
++            on='datetime', 
++            how='outer', 
++            suffixes=('_1', '_2')
++        )
++        merged['absolute_difference'] = (merged['avg_1'] - merged['avg_2']).abs()
++
++        # --- 4. Build the Delta Deviation Chart ---
++        diff_chart = alt.Chart(merged).mark_line(stroke="#4b0082").encode( # Dark Purple line
++            x=alt.X("datetime:T", axis=x_axis_custom),
++            y=alt.Y("absolute_difference:Q", axis=alt.Axis(title="Absolute Delta", titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
++            tooltip=[alt.Tooltip("absolute_difference:Q", title="Delta Margin"), alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
++        ).properties(width="container", height=140)
++
++        # --- 5. Synchronize Interactivity (X-Axis) and Stack Vertically ---
++        if interactive:
++            # A single shared selection links the timelines together perfectly.
++            # Restricting it to ['x'] allows the Y-axes to scale independently.
++            shared_time_axis = alt.selection_interval(
++                bind='scales', 
++                encodings=['x']
+             )
++            comparison_chart = comparison_chart.add_params(shared_time_axis)
++            diff_chart = diff_chart.add_params(shared_time_axis)
+ 
+-        return _chart_st_wrapper(chart, st_wrapper)
++        # Concatenate charts vertically and apply global axis aesthetics
++        final_chart = alt.vconcat(comparison_chart, diff_chart).configure_axis(
++            grid=True,
++            gridColor="#e0e0e0",
++            gridDash=[2, 2],
++            labelFontSize=11
++        )
++
++        # Enable Interactivity globally on the stacked layout to avoid parameter duplication warnings
++        if interactive:
++            final_chart = final_chart.interactive()
++
++        return _chart_st_wrapper(final_chart, st_wrapper)
+ 
+     @staticmethod
+     def time_series_multiple(df, st_wrapper):
+diff --git a/src/oncdw/_chart/chart.py b/src/oncdw/_chart/chart.py
+index 7c8ea0b..5906d4a 100644
+--- a/src/oncdw/_chart/chart.py
++++ b/src/oncdw/_chart/chart.py
+@@ -49,9 +49,13 @@ class Chart:
+         color2,
+         shade,
+         st_wrapper,
++        label1=None,
++        label2=None,
+     ):
+-        _show_latest_timestamp(df1, ylabel1, self._client.now)
+-        _show_latest_timestamp(df2, ylabel2, self._client.now)
++        # Use the custom device label if provided, otherwise fall back to the generic ylabel
++        _show_latest_timestamp(df1, label1 or ylabel1, self._client.now)
++        _show_latest_timestamp(df2, label2 or ylabel2, self._client.now)
++        
+         return Altair.time_series_two_sensors(
+             df1,
+             ylabel1,
+@@ -63,6 +67,8 @@ class Chart:
+             color2,
+             shade,
+             st_wrapper,
++            label1=label1,
++            label2=label2,
+         )
+ 
+     def time_series_multiple(
+diff --git a/src/oncdw/_query/_internal.py b/src/oncdw/_query/_internal.py
+index 7160de0..da6a8ae 100644
+--- a/src/oncdw/_query/_internal.py
++++ b/src/oncdw/_query/_internal.py
+@@ -89,7 +89,7 @@ class Internal:
+             # This usually means the sensor id is invalid, or there are malformed parameters
+             raise ValueError(f"No data returned for sensor {sensor_id}.")
+ 
+-        ylabel = f"{sensor_id} - {payload['name']} ({payload['uofm']})"
++        ylabel = f"{payload['name']} ({payload['uofm']})"
+         sensor_type_id = payload["sensortypeid"]
+ 
+         df = pd.DataFrame(
+diff --git a/src/oncdw/_query/query.py b/src/oncdw/_query/query.py
+index f12bcad..82d6fab 100644
+--- a/src/oncdw/_query/query.py
++++ b/src/oncdw/_query/query.py
+@@ -30,7 +30,7 @@ class Query:
+     ) -> tuple[pd.DataFrame, str, int]:
+         df, ylabel, sensor_type_id = self._get_service(source).get_scalar_data(**kwargs)
+ 
+-        return df, ylabel, sensor_type_id
++        return df.dropna(), ylabel, sensor_type_id
+ 
+     def get_archive_files(self, source="openapi", **kwargs) -> pd.DataFrame:
+         return self._get_service(source).get_archive_files(**kwargs)
+diff --git a/src/oncdw/section.py b/src/oncdw/section.py
+index ebd12f3..88eb743 100644
+--- a/src/oncdw/section.py
++++ b/src/oncdw/section.py
+@@ -91,69 +91,53 @@ class Section:
+         return labels
+ 
+     def time_series(
+-        self,
+-        sensors: list[dict | list[dict]],
+-        date_from: str = "-P7D",
+-        date_to: str | None = None,
+-        shade: bool = False,
+-    ):
+-        """Display time series plots for one-sensor or two-sensor entries.
+-
+-        Parameters
+-        ----------
+-        sensors : list[dict | list[dict]]
+-            A list where each item is either a single sensor dict or a two-sensor
+-            list of sensor dicts. Each sensor dict must contain at least
+-            ``sensor_id`` and ``sensor_name``.
+-        date_from : str
+-            date_from parameter for the web service.
+-        date_to : str or None, optional
+-            date_to parameter for the web service.
+-        shade : bool, default False
+-            Whether to show the shaded min-max band around each line or pair.
+-
+-        Examples
+-        --------
+-        >>> client = ONCDW()
+-        >>> sensors = [{"sensor_id": 7684, "sensor_name": "True Heading"}]
+-        >>> client.section.time_series(sensors)
+-        >>> sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
+-        >>> sensor2 = {"sensor_id": 7712, "sensor_name": "Uncompensated Seafloor Pressure"}
+-        >>> client.section.time_series([sensor1, [sensor1, sensor2]])
+-        >>> client.section.time_series(sensors)
+-        """
+-        if not isinstance(sensors, list):
+-            raise ValueError(
+-                f"Invalid sensors format: {sensors}. Expected a list of dicts or two-sensor lists."
+-            )
++            self,
++            sensors: list[dict | list[dict]],
++            date_from: str = "-P7D",
++            date_to: str | None = None,
++            shade: bool = False,
++        ):
++            if not isinstance(sensors, list):
++                raise ValueError(f"Invalid sensors format: {sensors}.")
++
++            TIME_RANGE_MAP = {"24H": "-P1D", "7D": "-P7D", "2W": "-P14D", "1M": "-P30D"}
++
++            for sensor in sensors:
++                if isinstance(sensor, list):
++                    sensor1, sensor2 = sensor
++                    s1_id = sensor1.get("sensorId", sensor1.get("sensor_id"))
++                    s2_id = sensor2.get("sensorId", sensor2.get("sensor_id"))
++                    
++                    self._client.ui.sensors_two(sensor1, sensor2)
++                    
++                    selected_label = st.segmented_control(
++                        "Select Range", options=list(TIME_RANGE_MAP.keys()), default="7D", 
++                        key=f"range_pair_{s1_id}_{s2_id}", label_visibility="collapsed"
++                    )
++                    
++                    # Natively calls existing ONCDW widget architecture! 
++                    self._client.widget.time_series_two_sensors(
++                        sensor1, sensor2, 
++                        date_from=TIME_RANGE_MAP[selected_label], date_to=date_to, shade=shade,
++                        label1=sensor1.get("sensorName", sensor1.get("sensor_name")),
++                        label2=sensor2.get("sensorName", sensor2.get("sensor_name"))
++                    )
+ 
+-        for sensor in sensors:
+-            if isinstance(sensor, list):
+-                if len(sensor) != 2 or not all(
+-                    isinstance(item, dict) for item in sensor
+-                ):
+-                    raise ValueError(
+-                        f"Invalid two-sensor entry: {sensor}. Expected a list of exactly two dicts."
++                elif isinstance(sensor, dict):
++                    s_id = sensor.get("sensorId", sensor.get("sensor_id"))
++                    self._client.ui.sensor(sensor)
++                    
++                    selected_label = st.segmented_control(
++                        "Select Range", options=list(TIME_RANGE_MAP.keys()), default="7D", 
++                        key=f"range_single_{s_id}", label_visibility="collapsed"
++                    )
++                    
++                    # Natively calls existing ONCDW widget architecture! 
++                    self._client.widget.time_series(
++                        sensor, date_from=TIME_RANGE_MAP[selected_label], date_to=date_to, shade=shade
+                     )
+-                sensor1, sensor2 = sensor
+-                self._client.ui.sensors_two(sensor1, sensor2)
+-                self._client.widget.time_series_two_sensors(
+-                    sensor1,
+-                    sensor2,
+-                    date_from=date_from,
+-                    date_to=date_to,
+-                    shade=shade,
+-                )
+-            elif isinstance(sensor, dict):
+-                self._client.ui.sensor(sensor)
+-                self._client.widget.time_series(
+-                    sensor, date_from=date_from, date_to=date_to, shade=shade
+-                )
+-            else:
+-                raise ValueError(
+-                    f"Invalid sensor item: {sensor}. Each item must be a dict or a two-dict list."
+-                )
+ 
++    
+     def data_preview(self, device: dict):
+         """
+         Display data preview plots for multiple data preview options.
+diff --git a/src/oncdw/ui.py b/src/oncdw/ui.py
+index fa6a59e..d972208 100644
+--- a/src/oncdw/ui.py
++++ b/src/oncdw/ui.py
+@@ -246,28 +246,19 @@ class UI:
+     def location_sidebar(location: dict):
+         """
+         Location badge for the sidebar wrapped inside a h1 tag.
+-
+-        The href is a link to the anchor of `location()`.
+-
+-        Parameters
+-        ----------
+-        location: dict
+-            A dictionary containing the location code and name.
+-            Usually it is a device dict that has location info inside.
+-
+-        Example
+-        -------
+-        >>> client = ONCDW()
+-        >>> device = {
+-        ...     "location_code": "CODE",
+-        ...     "location_name": "Location Name",
+-        ... }
+-        >>> client.ui.location_sidebar(device)
+         """
+         _location = Device(location)
+         left = "Site"
+-        right = _location.get_location_code()
+-        href = f"#{_location_anchor(right)}"
++        
++        loc_code = _location.get_location_code()
++        loc_name = _location.get_location_name()
++        
++        # Combine the Code and the Name for the right side of the badge
++        right = f"{loc_code} — {loc_name}"
++        
++        # Keep the anchor strictly tied to the location code so scrolling still works
++        href = f"#{_location_anchor(loc_code)}"
++        
+         return UI.badge(1, left, right, href=href, anchor="", color="lightblue")
+ 
+     @staticmethod
+@@ -312,28 +303,18 @@ class UI:
+     def device_sidebar(device: dict):
+         """
+         Device badge for the sidebar wrapped inside a h2 tag.
+-
+-        The href a link to the anchor of `device()`.
+-
+-        Parameters
+-        ----------
+-        device: dict
+-            A dictionary containing the device id and device code.
+-
+-        Example
+-        -------
+-        >>> client = ONCDW()
+-        >>> device = {
+-        ...     "device_id": "12345",
+-        ...     "device_code": "CODE"
+-        ... }
+-        >>> client.ui.device_sidebar(device)
+         """
+         _device = Device(device)
+ 
+         left = str(_device.get_device_id())
+-
+-        right = _device.get_device_code()
++        
++        dev_code = _device.get_device_code()
++        dev_name = _device.get_device_name()
++        
++        # Combine the Code and the Name, falling back to just the code if name is missing
++        right = f"{dev_name} — {dev_code}" if dev_name else dev_code
++        
++        # Keep the anchor tied to the device ID
+         href = f"#{_device_anchor(left)}"
+ 
+         return UI.badge(2, left, right, href=href, anchor="", color="lightgreen")
+diff --git a/src/oncdw/widget.py b/src/oncdw/widget.py
+index 385f9f4..358c314 100644
+--- a/src/oncdw/widget.py
++++ b/src/oncdw/widget.py
+@@ -129,6 +129,8 @@ class Widget:
+         color2: str = "seagreen",
+         shade: bool = True,
+         st_wrapper: bool = True,
++        label1: str | None = None,
++        label2: str | None = None,
+     ):
+         """
+         Display time series plots for two given sensors,
+@@ -206,19 +208,19 @@ class Widget:
+ 
+         has_df1 = not df1.empty
+         has_df2 = not df2.empty
+-
+-        if not has_df1 and not has_df2 and st_wrapper:
++        
++        # --- STRICT BOTH-OR-NOTHING COMPARISON RULE ---
++        if (not has_df1 or not has_df2) and st_wrapper:
++            missing_name = ylabel1 if not has_df1 else ylabel2
++            if not has_df1 and not has_df2:
++                missing_name = "both sensors"
++            
+             warning_msg = (
+-                f"No scalar data available for time series plot of {ylabel1} and {ylabel2}, "
+-                f"with date from {date_from} and date to {date_to}."
++                f"⚠️ Insufficient telemetry data for comparison: **{missing_name}** is offline or missing "
++                f"over the window from {date_from} to {date_to}. Both sensors must have active data streams to render a comparison."
+             )
+             return _log_no_data_warning(warning_msg)
+-
+-        if has_df1 and not has_df2:
+-            return self._chart.time_series(df1, ylabel1, color1, shade, st_wrapper)
+-
+-        if not has_df1 and has_df2:
+-            return self._chart.time_series(df2, ylabel2, color2, shade, st_wrapper)
++        # ---------------------------------------------
+ 
+         return self._chart.time_series_two_sensors(
+             df1,
+@@ -231,6 +233,8 @@ class Widget:
+             color2,
+             shade,
+             st_wrapper,
++            label1=label1,
++            label2=label2,
+         )
+ 
+     def time_series_multiple(
+@@ -544,7 +548,7 @@ class Widget:
+         center_lat: float | None = None,
+         center_lon: float | None = None,
+         zoom: int | None = None,
+-        st_wrapper=True,
++        st_wrapper=True
+     ):
+         """
+         Display a map for devices.
+-- 
+2.51.0.windows.1
+

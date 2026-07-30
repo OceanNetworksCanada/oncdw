@@ -126,8 +126,8 @@ class Widget:
         date_from: str = "-P2D",
         date_to: str | None = None,
         color1: str = "royalblue",
-        color2: str = "seagreen",
-        shade: bool = True,
+        color2: str = "firebrick",
+        shade: bool = False,
         st_wrapper: bool = True,
         label1: str | None = None,
         label2: str | None = None,
@@ -206,12 +206,12 @@ class Widget:
             date_to=date_to,
         )
 
-        has_df1 = not df1.empty
-        has_df2 = not df2.empty
-        
+        has_df1 = not df1.empty and df1["avg"].dropna().shape[0] > 0
+        has_df2 = not df2.empty and df2["avg"].dropna().shape[0] > 0
+
         # --- STRICT BOTH-OR-NOTHING COMPARISON RULE ---
         if (not has_df1 or not has_df2) and st_wrapper:
-            missing_name = ylabel1 if not has_df1 else ylabel2
+            missing_name = label1 if not has_df1 else label2
             if not has_df1 and not has_df2:
                 missing_name = "both sensors"
             
@@ -220,6 +220,7 @@ class Widget:
                 f"over the window from {date_from} to {date_to}. Both sensors must have active data streams to render a comparison."
             )
             return _log_no_data_warning(warning_msg)
+        # ---------------------------------------------
         # ---------------------------------------------
 
         return self._chart.time_series_two_sensors(

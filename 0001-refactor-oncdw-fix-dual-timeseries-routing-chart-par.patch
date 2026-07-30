@@ -1,35 +1,15 @@
-From 7f772f4030d79660681e083e8bfef0fc067edfa1 Mon Sep 17 00:00:00 2001
-From: Ed Mason <edwardmason@oceannetworks.ca>
-Date: Thu, 30 Jul 2026 10:35:06 -0700
-Subject: [PATCH] refactor(oncdw): fix dual-timeseries routing, chart
- parameters, and backend validation
-
-- Fixed argument unpacking in _altair.py to resolve chart suppression (st_wrapper bug)
-- Added strict both-or-nothing data validation in widget.py for dual-sensor plots
-- Extended _query routing for seamless 24H, 7D, 2W stitching, and 1M downsampling
-- Updated chart.py to use custom instrument labels in timestamp warnings
-- Removed static selection names in Altair charts to eliminate deduplication warnings
-- Decoupled template backend logic into helpers.py and removed legacy sonar modules
----
- src/oncdw/_chart/_altair.py   | 216 +++++++++++++++++++---------------
- src/oncdw/_chart/chart.py     |  10 +-
- src/oncdw/_query/_internal.py |   2 +-
- src/oncdw/_query/query.py     |   2 +-
- src/oncdw/section.py          | 104 +++++++---------
- src/oncdw/ui.py               |  55 +++------
- src/oncdw/widget.py           |  26 ++--
- 7 files changed, 211 insertions(+), 204 deletions(-)
-
+diff --git a/0001-refactor-oncdw-fix-dual-timeseries-routing-chart-par.patch b/0001-refactor-oncdw-fix-dual-timeseries-routing-chart-par.patch
+new file mode 100644
+index 0000000..e69de29
 diff --git a/src/oncdw/_chart/_altair.py b/src/oncdw/_chart/_altair.py
-index 9d26917..dd477c3 100644
+index 9d26917..42d8c14 100644
 --- a/src/oncdw/_chart/_altair.py
 +++ b/src/oncdw/_chart/_altair.py
-@@ -21,19 +21,41 @@ class Altair:
+@@ -21,19 +21,38 @@ class Altair:
          st_wrapper: bool,
          interactive: bool = True,
      ):
 +        # --- CUSTOM OCEANOGRAPHIC AXIS CONFIGURATIONS ---
-+        # Multi-line array trick: Date on top, Time on bottom
 +        x_axis_custom = alt.Axis(
 +            title="UTC",
 +            titleFontWeight="bold",
@@ -38,20 +18,18 @@ index 9d26917..dd477c3 100644
 +            labelAlign="center",        
 +            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
 +            tickCount=8,
-+            # --- ADD THESE THREE LINES ---
-+            grid=True,               # Force vertical grid lines
-+            gridColor="#e0e0e0",     # Match the grey of the horizontal lines
-+            gridDash=[2, 2]          # Match the dashed style
++            grid=True,               
++            gridColor="#e0e0e0",     
++            gridDash=[2, 2]          
 +        )
 +
 +        y_axis_custom = alt.Axis(
 +            title=ylabel, 
-+            titleColor="black",         # Force black like the image (or use 'color' variable)
++            titleColor="black",         
 +            titleFontWeight="bold",
 +            titleFontSize=14,
-+            tickCount=10                # Simulates minor grids by making major grids denser
++            tickCount=10                
 +        )
-+        # ------------------------------------------------
 +
          if shade:
              df["label"] = ylabel
@@ -72,7 +50,7 @@ index 9d26917..dd477c3 100644
                      color=alt.value(color),
                  )
              )
-@@ -63,11 +85,8 @@ class Altair:
+@@ -63,11 +82,8 @@ class Altair:
                  alt.Chart(df)
                  .mark_line(stroke=color)
                  .encode(
@@ -86,22 +64,21 @@ index 9d26917..dd477c3 100644
                      tooltip=[
                          alt.Tooltip("avg:Q", title=ylabel),
                          alt.Tooltip(
-@@ -81,6 +100,14 @@ class Altair:
+@@ -81,6 +97,13 @@ class Altair:
          if interactive:
              chart = chart.interactive()
  
-+        # Global config for the gridlines to apply to both X and Y
 +        chart = chart.configure_axis(
 +            grid=True,
 +            gridColor="#e0e0e0",
-+            gridDash=[2, 2],       # Dashed look similar to standard ocean plots
++            gridDash=[2, 2],       
 +            labelFontSize=11
 +        )
 +
          return _chart_st_wrapper(chart, st_wrapper)
  
      @staticmethod
-@@ -95,92 +122,97 @@ class Altair:
+@@ -95,92 +118,95 @@ class Altair:
          color2,
          shade,
          st_wrapper,
@@ -150,9 +127,9 @@ index 9d26917..dd477c3 100644
 -                        ],
 -                    )
 -                )
-+        # Check for explicit labels; otherwise, default to ylabel differentiation
-+        label1 = label1 or (ylabel1 if ylabel1 != ylabel2 else f"{ylabel1} (#1)")
-+        label2 = label2 or (ylabel2 if ylabel1 != ylabel2 else f"{ylabel2} (#2)")
++        # Check kwargs for explicit labels; otherwise, default to ylabel differentiation
++        lbl1 = label1 or (ylabel1 if ylabel1 != ylabel2 else f"{ylabel1} (#1)")
++        lbl2 = label2 or (ylabel2 if ylabel1 != ylabel2 else f"{ylabel2} (#2)")
  
 -                chart = alt.layer(band, line).interactive()
 -            else:
@@ -201,21 +178,21 @@ index 9d26917..dd477c3 100644
 +            title="UTC",
 +            titleFontWeight="bold",
 +            titleFontSize=12,
-+            labelAngle=0,                           
-+            labelAlign="center",                    
++            labelAngle=0,               
++            labelAlign="center",        
 +            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
 +            tickCount=8,
-+            grid=True,                           
-+            gridColor="#e0e0e0",                 
-+            gridDash=[2, 2]                  
++            grid=True,               
++            gridColor="#e0e0e0",     
++            gridDash=[2, 2]          
 +        )
 +
 +        # --- 1. Prepare and Combine the Line Data ---
 +        df1_clean = df1[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
-+        df1_clean['Instrument'] = label1
++        df1_clean['Instrument'] = lbl1
 +        
 +        df2_clean = df2[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
-+        df2_clean['Instrument'] = label2
++        df2_clean['Instrument'] = lbl2
 +        
 +        combined_lines = pd.concat([df1_clean, df2_clean])
 +
@@ -223,7 +200,7 @@ index 9d26917..dd477c3 100644
 +        comparison_chart = alt.Chart(combined_lines).mark_line().encode(
 +            x=alt.X("datetime:T", axis=x_axis_custom),
 +            y=alt.Y("value:Q", axis=alt.Axis(title=ylabel1, titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
-+            color=alt.Color("Instrument:N", scale=alt.Scale(domain=[label1, label2], range=["blue", "red"])),
++            color=alt.Color("Instrument:N", scale=alt.Scale(domain=[lbl1, lbl2], range=[color1, color2])),
 +            tooltip=["Instrument:N", "value:Q", alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
 +        ).properties(width="container", height=280)
 +
@@ -254,11 +231,10 @@ index 9d26917..dd477c3 100644
 +
 +        # --- 5. Synchronize Interactivity (X-Axis) and Stack Vertically ---
 +        if interactive:
-+            # A single shared selection links the timelines together perfectly.
-+            # Restricting it to ['x'] allows the Y-axes to scale independently.
 +            shared_time_axis = alt.selection_interval(
 +                bind='scales', 
-+                encodings=['x']
++                encodings=['x'], 
++                name='time_synchronizer'
              )
 +            comparison_chart = comparison_chart.add_params(shared_time_axis)
 +            diff_chart = diff_chart.add_params(shared_time_axis)
@@ -272,7 +248,6 @@ index 9d26917..dd477c3 100644
 +            labelFontSize=11
 +        )
 +
-+        # Enable Interactivity globally on the stacked layout to avoid parameter duplication warnings
 +        if interactive:
 +            final_chart = final_chart.interactive()
 +
@@ -280,32 +255,120 @@ index 9d26917..dd477c3 100644
  
      @staticmethod
      def time_series_multiple(df, st_wrapper):
+@@ -194,7 +220,6 @@ class Altair:
+             )
+             .interactive()
+         )
+-
+         return _chart_st_wrapper(chart, st_wrapper)
+ 
+     @staticmethod
+@@ -221,7 +246,6 @@ class Altair:
+     @staticmethod
+     def scatter_plot(df, st_wrapper):
+         col1, col2 = df.columns[0], df.columns[1]
+-
+         chart = (
+             alt.Chart(df)
+             .mark_circle()
+@@ -239,7 +263,6 @@ class Altair:
+             )
+             .interactive()
+         )
+-
+         return _chart_st_wrapper(chart, st_wrapper)
+ 
+     @staticmethod
+@@ -303,4 +326,4 @@ class Altair:
+         if st_wrapper:
+             return st.pydeck_chart(chart)
+         else:
+-            return chart
++            return chart
+\ No newline at end of file
 diff --git a/src/oncdw/_chart/chart.py b/src/oncdw/_chart/chart.py
-index 7c8ea0b..5906d4a 100644
+index 7c8ea0b..20b0588 100644
 --- a/src/oncdw/_chart/chart.py
 +++ b/src/oncdw/_chart/chart.py
-@@ -49,9 +49,13 @@ class Chart:
-         color2,
-         shade,
-         st_wrapper,
-+        label1=None,
-+        label2=None,
+@@ -1,33 +1,24 @@
+ from typing import TYPE_CHECKING
+-
+ import pandas as pd
+ import streamlit as st
+-
+ from ._altair import Altair
+ 
+ if TYPE_CHECKING:
+     from .._client import ONCDW
+ 
+-
+-def _show_latest_timestamp(
+-    df, ylabel, now, time_diff_threshold: pd.Timedelta | None = None
+-):
+-    time_diff_threshold = (
+-        time_diff_threshold if time_diff_threshold else pd.Timedelta(1, "h")
+-    )
++def _show_latest_timestamp(df, ylabel, now, time_diff_threshold: pd.Timedelta | None = None):
++    time_diff_threshold = time_diff_threshold if time_diff_threshold else pd.Timedelta(1, "h")
+     if df.datetime.size > 0:
+-        latest_df_timestamp = df["datetime"].iloc[-1]
+-        message = f"The latest UTC timestamp for {ylabel} is: {latest_df_timestamp.strftime('%Y-%m-%d %H:%M:%S')}"
+-        time_diff: pd.Timedelta = now - latest_df_timestamp
+-        if time_diff < time_diff_threshold:
+-            show = st.info
+-        else:
+-            show = st.warning
+-            message = (
+-                f"{message}, which is {time_diff.total_seconds() / 3600:.2f} hours ago"
+-            )
+-        show(message)
+-
++        latest_df_timestamp = df["datetime"].dropna().iloc[-1] if not df["datetime"].dropna().empty else None
++        if latest_df_timestamp is not None:
++            message = f"The latest UTC timestamp for {ylabel} is: {latest_df_timestamp.strftime('%Y-%m-%d %H:%M:%S')}"
++            time_diff: pd.Timedelta = now - latest_df_timestamp
++            if time_diff < time_diff_threshold:
++                show = st.info
++            else:
++                show = st.warning
++                message = f"{message}, which is {time_diff.total_seconds() / 3600:.2f} hours ago"
++            show(message)
+ 
+ class Chart:
+     def __init__(self, client: "ONCDW") -> None:
+@@ -38,31 +29,12 @@ class Chart:
+         return Altair.time_series(df, ylabel, color, shade, st_wrapper)
+ 
+     def time_series_two_sensors(
+-        self,
+-        df1,
+-        ylabel1,
+-        sensor_type1,
+-        color1,
+-        df2,
+-        ylabel2,
+-        sensor_type2,
+-        color2,
+-        shade,
+-        st_wrapper,
++        self, df1, ylabel1, sensor_type1, color1, df2, ylabel2, sensor_type2, color2, shade, st_wrapper, label1=None, label2=None
      ):
 -        _show_latest_timestamp(df1, ylabel1, self._client.now)
 -        _show_latest_timestamp(df2, ylabel2, self._client.now)
-+        # Use the custom device label if provided, otherwise fall back to the generic ylabel
 +        _show_latest_timestamp(df1, label1 or ylabel1, self._client.now)
 +        _show_latest_timestamp(df2, label2 or ylabel2, self._client.now)
-+        
          return Altair.time_series_two_sensors(
-             df1,
-             ylabel1,
-@@ -63,6 +67,8 @@ class Chart:
-             color2,
-             shade,
-             st_wrapper,
-+            label1=label1,
-+            label2=label2,
+-            df1,
+-            ylabel1,
+-            sensor_type1,
+-            color1,
+-            df2,
+-            ylabel2,
+-            sensor_type2,
+-            color2,
+-            shade,
+-            st_wrapper,
++            df1, ylabel1, sensor_type1, color1, df2, ylabel2, sensor_type2, color2, shade, st_wrapper, label1=label1, label2=label2
          )
  
      def time_series_multiple(
@@ -534,28 +597,36 @@ index fa6a59e..d972208 100644
  
          return UI.badge(2, left, right, href=href, anchor="", color="lightgreen")
 diff --git a/src/oncdw/widget.py b/src/oncdw/widget.py
-index 385f9f4..358c314 100644
+index 385f9f4..84a9d4c 100644
 --- a/src/oncdw/widget.py
 +++ b/src/oncdw/widget.py
-@@ -129,6 +129,8 @@ class Widget:
-         color2: str = "seagreen",
-         shade: bool = True,
+@@ -126,9 +126,11 @@ class Widget:
+         date_from: str = "-P2D",
+         date_to: str | None = None,
+         color1: str = "royalblue",
+-        color2: str = "seagreen",
+-        shade: bool = True,
++        color2: str = "firebrick",
++        shade: bool = False,
          st_wrapper: bool = True,
 +        label1: str | None = None,
 +        label2: str | None = None,
      ):
          """
          Display time series plots for two given sensors,
-@@ -206,19 +208,19 @@ class Widget:
+@@ -204,21 +206,22 @@ class Widget:
+             date_to=date_to,
+         )
  
-         has_df1 = not df1.empty
-         has_df2 = not df2.empty
--
+-        has_df1 = not df1.empty
+-        has_df2 = not df2.empty
++        has_df1 = not df1.empty and df1["avg"].dropna().shape[0] > 0
++        has_df2 = not df2.empty and df2["avg"].dropna().shape[0] > 0
+ 
 -        if not has_df1 and not has_df2 and st_wrapper:
-+        
 +        # --- STRICT BOTH-OR-NOTHING COMPARISON RULE ---
 +        if (not has_df1 or not has_df2) and st_wrapper:
-+            missing_name = ylabel1 if not has_df1 else ylabel2
++            missing_name = label1 if not has_df1 else label2
 +            if not has_df1 and not has_df2:
 +                missing_name = "both sensors"
 +            
@@ -573,10 +644,11 @@ index 385f9f4..358c314 100644
 -        if not has_df1 and has_df2:
 -            return self._chart.time_series(df2, ylabel2, color2, shade, st_wrapper)
 +        # ---------------------------------------------
++        # ---------------------------------------------
  
          return self._chart.time_series_two_sensors(
              df1,
-@@ -231,6 +233,8 @@ class Widget:
+@@ -231,6 +234,8 @@ class Widget:
              color2,
              shade,
              st_wrapper,
@@ -585,7 +657,7 @@ index 385f9f4..358c314 100644
          )
  
      def time_series_multiple(
-@@ -544,7 +548,7 @@ class Widget:
+@@ -544,7 +549,7 @@ class Widget:
          center_lat: float | None = None,
          center_lon: float | None = None,
          zoom: int | None = None,
@@ -594,6 +666,3 @@ index 385f9f4..358c314 100644
      ):
          """
          Display a map for devices.
--- 
-2.51.0.windows.1
-

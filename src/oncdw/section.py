@@ -91,69 +91,53 @@ class Section:
         return labels
 
     def time_series(
-        self,
-        sensors: list[dict | list[dict]],
-        date_from: str = "-P7D",
-        date_to: str | None = None,
-        shade: bool = False,
-    ):
-        """Display time series plots for one-sensor or two-sensor entries.
+            self,
+            sensors: list[dict | list[dict]],
+            date_from: str = "-P7D",
+            date_to: str | None = None,
+            shade: bool = False,
+        ):
+            if not isinstance(sensors, list):
+                raise ValueError(f"Invalid sensors format: {sensors}.")
 
-        Parameters
-        ----------
-        sensors : list[dict | list[dict]]
-            A list where each item is either a single sensor dict or a two-sensor
-            list of sensor dicts. Each sensor dict must contain at least
-            ``sensor_id`` and ``sensor_name``.
-        date_from : str
-            date_from parameter for the web service.
-        date_to : str or None, optional
-            date_to parameter for the web service.
-        shade : bool, default False
-            Whether to show the shaded min-max band around each line or pair.
+            TIME_RANGE_MAP = {"24H": "-P1D", "7D": "-P7D", "2W": "-P14D", "1M": "-P30D"}
 
-        Examples
-        --------
-        >>> client = ONCDW()
-        >>> sensors = [{"sensor_id": 7684, "sensor_name": "True Heading"}]
-        >>> client.section.time_series(sensors)
-        >>> sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
-        >>> sensor2 = {"sensor_id": 7712, "sensor_name": "Uncompensated Seafloor Pressure"}
-        >>> client.section.time_series([sensor1, [sensor1, sensor2]])
-        >>> client.section.time_series(sensors)
-        """
-        if not isinstance(sensors, list):
-            raise ValueError(
-                f"Invalid sensors format: {sensors}. Expected a list of dicts or two-sensor lists."
-            )
-
-        for sensor in sensors:
-            if isinstance(sensor, list):
-                if len(sensor) != 2 or not all(
-                    isinstance(item, dict) for item in sensor
-                ):
-                    raise ValueError(
-                        f"Invalid two-sensor entry: {sensor}. Expected a list of exactly two dicts."
+            for sensor in sensors:
+                if isinstance(sensor, list):
+                    sensor1, sensor2 = sensor
+                    s1_id = sensor1.get("sensorId", sensor1.get("sensor_id"))
+                    s2_id = sensor2.get("sensorId", sensor2.get("sensor_id"))
+                    
+                    self._client.ui.sensors_two(sensor1, sensor2)
+                    
+                    selected_label = st.segmented_control(
+                        "Select Range", options=list(TIME_RANGE_MAP.keys()), default="7D", 
+                        key=f"range_pair_{s1_id}_{s2_id}", label_visibility="collapsed"
                     )
-                sensor1, sensor2 = sensor
-                self._client.ui.sensors_two(sensor1, sensor2)
-                self._client.widget.time_series_two_sensors(
-                    sensor1,
-                    sensor2,
-                    date_from=date_from,
-                    date_to=date_to,
-                    shade=shade,
-                )
-            elif isinstance(sensor, dict):
-                self._client.ui.sensor(sensor)
-                self._client.widget.time_series(
-                    sensor, date_from=date_from, date_to=date_to, shade=shade
-                )
-            else:
-                raise ValueError(
-                    f"Invalid sensor item: {sensor}. Each item must be a dict or a two-dict list."
-                )
+                    
+                    # Natively calls existing ONCDW widget architecture! 
+                    self._client.widget.time_series_two_sensors(
+                        sensor1, sensor2, 
+                        date_from=TIME_RANGE_MAP[selected_label], date_to=date_to, shade=shade,
+                        label1=sensor1.get("sensorName", sensor1.get("sensor_name")),
+                        label2=sensor2.get("sensorName", sensor2.get("sensor_name"))
+                    )
 
+                elif isinstance(sensor, dict):
+                    s_id = sensor.get("sensorId", sensor.get("sensor_id"))
+                    self._client.ui.sensor(sensor)
+                    
+                    selected_label = st.segmented_control(
+                        "Select Range", options=list(TIME_RANGE_MAP.keys()), default="7D", 
+                        key=f"range_single_{s_id}", label_visibility="collapsed"
+                    )
+                    
+                    # Natively calls existing ONCDW widget architecture! 
+                    self._client.widget.time_series(
+                        sensor, date_from=TIME_RANGE_MAP[selected_label], date_to=date_to, shade=shade
+                    )
+
+    
     def data_preview(self, device: dict):
         """
         Display data preview plots for multiple data preview options.

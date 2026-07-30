@@ -49,9 +49,13 @@ class Chart:
         color2,
         shade,
         st_wrapper,
+        label1=None,
+        label2=None,
     ):
-        _show_latest_timestamp(df1, ylabel1, self._client.now)
-        _show_latest_timestamp(df2, ylabel2, self._client.now)
+        # Use the custom device label if provided, otherwise fall back to the generic ylabel
+        _show_latest_timestamp(df1, label1 or ylabel1, self._client.now)
+        _show_latest_timestamp(df2, label2 or ylabel2, self._client.now)
+        
         return Altair.time_series_two_sensors(
             df1,
             ylabel1,
@@ -63,6 +67,8 @@ class Chart:
             color2,
             shade,
             st_wrapper,
+            label1=label1,
+            label2=label2,
         )
 
     def time_series_multiple(

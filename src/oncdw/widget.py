@@ -129,6 +129,8 @@ class Widget:
         color2: str = "seagreen",
         shade: bool = True,
         st_wrapper: bool = True,
+        label1: str | None = None,
+        label2: str | None = None,
     ):
         """
         Display time series plots for two given sensors,
@@ -206,19 +208,19 @@ class Widget:
 
         has_df1 = not df1.empty
         has_df2 = not df2.empty
-
-        if not has_df1 and not has_df2 and st_wrapper:
+        
+        # --- STRICT BOTH-OR-NOTHING COMPARISON RULE ---
+        if (not has_df1 or not has_df2) and st_wrapper:
+            missing_name = ylabel1 if not has_df1 else ylabel2
+            if not has_df1 and not has_df2:
+                missing_name = "both sensors"
+            
             warning_msg = (
-                f"No scalar data available for time series plot of {ylabel1} and {ylabel2}, "
-                f"with date from {date_from} and date to {date_to}."
+                f"⚠️ Insufficient telemetry data for comparison: **{missing_name}** is offline or missing "
+                f"over the window from {date_from} to {date_to}. Both sensors must have active data streams to render a comparison."
             )
             return _log_no_data_warning(warning_msg)
-
-        if has_df1 and not has_df2:
-            return self._chart.time_series(df1, ylabel1, color1, shade, st_wrapper)
-
-        if not has_df1 and has_df2:
-            return self._chart.time_series(df2, ylabel2, color2, shade, st_wrapper)
+        # ---------------------------------------------
 
         return self._chart.time_series_two_sensors(
             df1,
@@ -231,6 +233,8 @@ class Widget:
             color2,
             shade,
             st_wrapper,
+            label1=label1,
+            label2=label2,
         )
 
     def time_series_multiple(
@@ -544,7 +548,7 @@ class Widget:
         center_lat: float | None = None,
         center_lon: float | None = None,
         zoom: int | None = None,
-        st_wrapper=True,
+        st_wrapper=True
     ):
         """
         Display a map for devices.

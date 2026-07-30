@@ -246,28 +246,19 @@ class UI:
     def location_sidebar(location: dict):
         """
         Location badge for the sidebar wrapped inside a h1 tag.
-
-        The href is a link to the anchor of `location()`.
-
-        Parameters
-        ----------
-        location: dict
-            A dictionary containing the location code and name.
-            Usually it is a device dict that has location info inside.
-
-        Example
-        -------
-        >>> client = ONCDW()
-        >>> device = {
-        ...     "location_code": "CODE",
-        ...     "location_name": "Location Name",
-        ... }
-        >>> client.ui.location_sidebar(device)
         """
         _location = Device(location)
         left = "Site"
-        right = _location.get_location_code()
-        href = f"#{_location_anchor(right)}"
+        
+        loc_code = _location.get_location_code()
+        loc_name = _location.get_location_name()
+        
+        # Combine the Code and the Name for the right side of the badge
+        right = f"{loc_code} — {loc_name}"
+        
+        # Keep the anchor strictly tied to the location code so scrolling still works
+        href = f"#{_location_anchor(loc_code)}"
+        
         return UI.badge(1, left, right, href=href, anchor="", color="lightblue")
 
     @staticmethod
@@ -312,28 +303,18 @@ class UI:
     def device_sidebar(device: dict):
         """
         Device badge for the sidebar wrapped inside a h2 tag.
-
-        The href a link to the anchor of `device()`.
-
-        Parameters
-        ----------
-        device: dict
-            A dictionary containing the device id and device code.
-
-        Example
-        -------
-        >>> client = ONCDW()
-        >>> device = {
-        ...     "device_id": "12345",
-        ...     "device_code": "CODE"
-        ... }
-        >>> client.ui.device_sidebar(device)
         """
         _device = Device(device)
 
         left = str(_device.get_device_id())
-
-        right = _device.get_device_code()
+        
+        dev_code = _device.get_device_code()
+        dev_name = _device.get_device_name()
+        
+        # Combine the Code and the Name, falling back to just the code if name is missing
+        right = f"{dev_name} — {dev_code}" if dev_name else dev_code
+        
+        # Keep the anchor tied to the device ID
         href = f"#{_device_anchor(left)}"
 
         return UI.badge(2, left, right, href=href, anchor="", color="lightgreen")

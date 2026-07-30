@@ -89,7 +89,7 @@ class Internal:
             # This usually means the sensor id is invalid, or there are malformed parameters
             raise ValueError(f"No data returned for sensor {sensor_id}.")
 
-        ylabel = f"{sensor_id} - {payload['name']} ({payload['uofm']})"
+        ylabel = f"{payload['name']} ({payload['uofm']})"
         sensor_type_id = payload["sensortypeid"]
 
         df = pd.DataFrame(

@@ -21,19 +21,41 @@ class Altair:
         st_wrapper: bool,
         interactive: bool = True,
     ):
+        # --- CUSTOM OCEANOGRAPHIC AXIS CONFIGURATIONS ---
+        # Multi-line array trick: Date on top, Time on bottom
+        x_axis_custom = alt.Axis(
+            title="UTC",
+            titleFontWeight="bold",
+            titleFontSize=14,
+            labelAngle=0,               
+            labelAlign="center",        
+            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
+            tickCount=8,
+            # --- ADD THESE THREE LINES ---
+            grid=True,               # Force vertical grid lines
+            gridColor="#e0e0e0",     # Match the grey of the horizontal lines
+            gridDash=[2, 2]          # Match the dashed style
+        )
+
+        y_axis_custom = alt.Axis(
+            title=ylabel, 
+            titleColor="black",         # Force black like the image (or use 'color' variable)
+            titleFontWeight="bold",
+            titleFontSize=14,
+            tickCount=10                # Simulates minor grids by making major grids denser
+        )
+        # ------------------------------------------------
+
         if shade:
             df["label"] = ylabel
             band = (
                 alt.Chart(df)
                 .mark_errorband()
                 .encode(
-                    alt.Y(
-                        "max:Q",
-                        axis=alt.Axis(title=ylabel, titleColor=color, titleFontSize=18),
-                    ).scale(zero=False),
+                    alt.Y("max:Q", axis=y_axis_custom).scale(zero=False),
                     alt.Y2("min:Q"),
-                    alt.X("datetime:T").title(None),
-                    tooltip=alt.value(None),  # tooltip for error band plot is buggy
+                    alt.X("datetime:T", axis=x_axis_custom),
+                    tooltip=alt.value(None),
                     color=alt.value(color),
                 )
             )
@@ -63,11 +85,8 @@ class Altair:
                 alt.Chart(df)
                 .mark_line(stroke=color)
                 .encode(
-                    alt.X("datetime:T").title(None),
-                    alt.Y(
-                        "avg:Q",
-                        axis=alt.Axis(title=ylabel, titleColor=color, titleFontSize=18),
-                    ).scale(zero=False),
+                    alt.X("datetime:T", axis=x_axis_custom),
+                    alt.Y("avg:Q", axis=y_axis_custom).scale(zero=False),
                     tooltip=[
                         alt.Tooltip("avg:Q", title=ylabel),
                         alt.Tooltip(
@@ -80,6 +99,14 @@ class Altair:
 
         if interactive:
             chart = chart.interactive()
+
+        # Global config for the gridlines to apply to both X and Y
+        chart = chart.configure_axis(
+            grid=True,
+            gridColor="#e0e0e0",
+            gridDash=[2, 2],       # Dashed look similar to standard ocean plots
+            labelFontSize=11
+        )
 
         return _chart_st_wrapper(chart, st_wrapper)
 
@@ -95,92 +122,97 @@ class Altair:
         color2,
         shade,
         st_wrapper,
+        label1=None,
+        label2=None,
+        interactive=True
     ):
-        if sensor_type1 == sensor_type2:
-            df1["label"] = ylabel1
-            df2["label"] = ylabel2
-            df = pd.concat([df1, df2])
-            if shade:
-                band = (
-                    alt.Chart(df)
-                    .mark_errorband()
-                    .encode(
-                        alt.Y("max:Q").scale(zero=False).title(None),
-                        alt.Y2("min:Q"),
-                        alt.X("datetime:T").title(None),
-                        alt.Color("label:N")
-                        .scale(domain=[ylabel1, ylabel2], range=[color1, color2])
-                        .legend(orient="top", labelLimit=1000)
-                        .title(None),
-                        tooltip=alt.value(None),  # tooltip for error band plot is buggy
-                    )
-                )
+        import altair as alt
+        import pandas as pd
 
-                line = (
-                    alt.Chart(df)
-                    .mark_line()
-                    .encode(
-                        alt.Y("avg:Q"),
-                        alt.X("datetime:T"),
-                        alt.Color("label:N"),
-                        tooltip=[
-                            alt.Tooltip(field="label", title="label"),
-                            "min",
-                            "max",
-                            "avg",
-                            alt.Tooltip(
-                                "yearmonthdatehoursminutesseconds(datetime)",
-                                title="datetime",
-                            ),
-                        ],
-                    )
-                )
+        # Check for explicit labels; otherwise, default to ylabel differentiation
+        label1 = label1 or (ylabel1 if ylabel1 != ylabel2 else f"{ylabel1} (#1)")
+        label2 = label2 or (ylabel2 if ylabel1 != ylabel2 else f"{ylabel2} (#2)")
 
-                chart = alt.layer(band, line).interactive()
-            else:
-                chart = (
-                    alt.Chart(df)
-                    .mark_line()
-                    .encode(
-                        alt.X("datetime:T").title(None),
-                        alt.Y("avg:Q").scale(zero=False).title(None),
-                        alt.Color("label:N")
-                        .scale(domain=[ylabel1, ylabel2], range=[color1, color2])
-                        .legend(orient="top", labelLimit=1000)
-                        .title(None),
-                        tooltip=[
-                            alt.Tooltip(field="label", title="label"),
-                            "avg",
-                            alt.Tooltip(
-                                "yearmonthdatehoursminutesseconds(datetime)",
-                                title="datetime",
-                            ),
-                        ],
-                    )
-                    .interactive()
-                )
-        else:
-            chart1 = Altair.time_series(
-                df1,
-                ylabel1,
-                color1,
-                shade,
-                st_wrapper=False,
-                interactive=False,
-            )
-            chart2 = Altair.time_series(
-                df2,
-                ylabel2,
-                color2,
-                shade,
-                st_wrapper=False,
-                interactive=False,
-            )
-            chart = (
-                alt.layer(chart1, chart2).resolve_scale(y="independent").interactive()
-            )
+        # --- Clean Oceanographic Axis Configuration ---
+        x_axis_custom = alt.Axis(
+            title="UTC",
+            titleFontWeight="bold",
+            titleFontSize=12,
+            labelAngle=0,                           
+            labelAlign="center",                    
+            labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
+            tickCount=8,
+            grid=True,                           
+            gridColor="#e0e0e0",                 
+            gridDash=[2, 2]                  
+        )
 
-        return _chart_st_wrapper(chart, st_wrapper)
+        # --- 1. Prepare and Combine the Line Data ---
+        df1_clean = df1[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
+        df1_clean['Instrument'] = label1
+        
+        df2_clean = df2[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
+        df2_clean['Instrument'] = label2
+        
+        combined_lines = pd.concat([df1_clean, df2_clean])
+
+        # --- 2. Build the Comparison Chart (Blue vs Red) ---
+        comparison_chart = alt.Chart(combined_lines).mark_line().encode(
+            x=alt.X("datetime:T", axis=x_axis_custom),
+            y=alt.Y("value:Q", axis=alt.Axis(title=ylabel1, titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
+            color=alt.Color("Instrument:N", scale=alt.Scale(domain=[label1, label2], range=["blue", "red"])),
+            tooltip=["Instrument:N", "value:Q", alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
+        ).properties(width="container", height=280)
+
+        # --- 3. Compute the Absolute Variance (Resilient Time-Alignment) ---
+        df1_sorted = df1[['datetime', 'avg']].sort_values('datetime').copy()
+        df2_sorted = df2[['datetime', 'avg']].sort_values('datetime').copy()
+        
+        # Force identical timestamp precision type to prevent merge alignment crashes
+        df1_sorted['datetime'] = df1_sorted['datetime'].astype('datetime64[ns]')
+        df2_sorted['datetime'] = df2_sorted['datetime'].astype('datetime64[ns]')
+        
+        # merge aligns timestamps perfectly even if there are slight offsets
+        merged = pd.merge(
+            df1_sorted, 
+            df2_sorted, 
+            on='datetime', 
+            how='outer', 
+            suffixes=('_1', '_2')
+        )
+        merged['absolute_difference'] = (merged['avg_1'] - merged['avg_2']).abs()
+
+        # --- 4. Build the Delta Deviation Chart ---
+        diff_chart = alt.Chart(merged).mark_line(stroke="#4b0082").encode( # Dark Purple line
+            x=alt.X("datetime:T", axis=x_axis_custom),
+            y=alt.Y("absolute_difference:Q", axis=alt.Axis(title="Absolute Delta", titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
+            tooltip=[alt.Tooltip("absolute_difference:Q", title="Delta Margin"), alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
+        ).properties(width="container", height=140)
+
+        # --- 5. Synchronize Interactivity (X-Axis) and Stack Vertically ---
+        if interactive:
+            # A single shared selection links the timelines together perfectly.
+            # Restricting it to ['x'] allows the Y-axes to scale independently.
+            shared_time_axis = alt.selection_interval(
+                bind='scales', 
+                encodings=['x']
+            )
+            comparison_chart = comparison_chart.add_params(shared_time_axis)
+            diff_chart = diff_chart.add_params(shared_time_axis)
+
+        # Concatenate charts vertically and apply global axis aesthetics
+        final_chart = alt.vconcat(comparison_chart, diff_chart).configure_axis(
+            grid=True,
+            gridColor="#e0e0e0",
+            gridDash=[2, 2],
+            labelFontSize=11
+        )
+
+        # Enable Interactivity globally on the stacked layout to avoid parameter duplication warnings
+        if interactive:
+            final_chart = final_chart.interactive()
+
+        return _chart_st_wrapper(final_chart, st_wrapper)
 
     @staticmethod
     def time_series_multiple(df, st_wrapper):

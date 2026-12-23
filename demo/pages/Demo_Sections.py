@@ -15,6 +15,7 @@ headers = [
     "2. State of the ocean images",
     "3. Time series section with one sensor",
     "4. Time series section for two sensors with the same sensor type",
+    "4a. Comparison of two matching sensors",
     "5. Time series section for two sensors with different sensor types",
     "6. Data preview plots",
     "7. Location expander",
@@ -51,8 +52,9 @@ st.divider()
 st.header("3. Time series section with one sensor")
 with st.echo():
     sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
-    client.section.time_series([sensor1], date_from="-P4D")
-    client.section.time_series([sensor1], date_from="-P4D", shade=False)
+    client.section.time_series(
+        [sensor1], date_from="-P4D", show_range_control=True, key="single"
+    )
 st.divider()
 
 
@@ -67,11 +69,19 @@ with st.echo():
         date_from="2010-02-18T00:00:00.000Z",
         date_to="2010-02-21T00:00:00.000Z",
     )
-    client.section.time_series(
-        sensors,
+st.divider()
+
+
+############################################
+st.header("4a. Comparison of two matching sensors")
+with st.echo():
+    sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
+    sensor2 = {"sensor_id": 7712, "sensor_name": "Uncompensated Seafloor Pressure"}
+    client.section.compare_two_sensors(
+        sensor1,
+        sensor2,
         date_from="2010-02-18T00:00:00.000Z",
         date_to="2010-02-21T00:00:00.000Z",
-        shade=False,
     )
 st.divider()
 
@@ -85,11 +95,6 @@ with st.echo():
     client.section.time_series(
         sensors,
         date_from="-P4D",
-    )
-    client.section.time_series(
-        sensors,
-        date_from="-P4D",
-        shade=False,
     )
 st.divider()
 
@@ -124,7 +129,7 @@ st.divider()
 st.header("8. Location sidebar")
 with st.echo():
     with st.sidebar:
-        device = {"location_code": "BACAX"}
+        device = {"location_code": "BACAX", "location_name": "Barkley Canyon Axis"}
         client.section.location_sidebar(device)
         st.divider()
 st.divider()

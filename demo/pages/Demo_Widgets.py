@@ -17,6 +17,7 @@ headers = [
     "Heatmap for latest archive files (with hyperlink to download data)",
     "Time series scalar data plot from one sensor",
     "Time series scalar data plot with two sensors of the same type",
+    "Comparison of two matching sensors",
     "Time series scalar data plot with two sensors of different types",
     "Scalar data plot with two sensors of different type on separate axis",
     "Map widget",
@@ -86,7 +87,18 @@ st.divider()
 st.header("Time series scalar data plot with two sensors of the same type")
 with st.echo():
     client.widget.time_series_two_sensors(4182, 7712, date_from="-P2D")
-    client.widget.time_series_two_sensors(4182, 7712, date_from="-P2D", shade=False)
+st.divider()
+
+
+############################################
+st.header("Comparison of two matching sensors")
+with st.echo():
+    client.widget.compare_two_sensors(
+        4182,
+        7712,
+        date_from="2010-02-18T00:00:00.000Z",
+        date_to="2010-02-21T00:00:00.000Z",
+    )
 st.divider()
 
 
@@ -97,9 +109,6 @@ with st.echo():
     sensor1 = {"sensor_id": 4176}
     sensor2 = {"sensor_id": 3016}
     client.widget.time_series_two_sensors(sensor1, sensor2, date_from="-P2D")
-    client.widget.time_series_two_sensors(
-        sensor1, sensor2, date_from="-P2D", shade=False
-    )
 st.divider()
 
 
@@ -150,4 +159,8 @@ with st.echo():
         {"sensor_id": 73},
         {"sensor_id": 96},
     ]
-    client.widget.time_series_multiple(sensors, date_from="2026-05-02T00:00:00.000Z", date_to="2026-05-03T00:00:00.000Z")
+    client.widget.time_series_multiple(
+        sensors,
+        date_from="2026-05-02T00:00:00.000Z",
+        date_to="2026-05-03T00:00:00.000Z",
+    )

@@ -247,27 +247,30 @@ class UI:
         """
         Location badge for the sidebar wrapped inside a h1 tag.
 
-        The href is a link to the anchor of `location()`.
+        The href links to the anchor of `location()`.
 
         Parameters
         ----------
-        location: dict
-            A dictionary containing the location code and name.
-            Usually it is a device dict that has location info inside.
+        location : dict
+            A dictionary containing the location code and optionally its name.
 
         Example
         -------
         >>> client = ONCDW()
-        >>> device = {
-        ...     "location_code": "CODE",
-        ...     "location_name": "Location Name",
-        ... }
-        >>> client.ui.location_sidebar(device)
+        >>> client.ui.location_sidebar({"location_code": "CODE", "location_name": "Location Name"})
         """
         _location = Device(location)
         left = "Site"
-        right = _location.get_location_code()
-        href = f"#{_location_anchor(right)}"
+
+        loc_code = _location.get_location_code()
+        loc_name = location.get("locationName", location.get("location_name"))
+
+        # Combine the Code and the Name for the right side of the badge
+        right = f"{loc_code} — {loc_name}" if loc_name else loc_code
+
+        # Keep the anchor strictly tied to the location code so scrolling still works
+        href = f"#{_location_anchor(loc_code)}"
+
         return UI.badge(1, left, right, href=href, anchor="", color="lightblue")
 
     @staticmethod
@@ -313,27 +316,29 @@ class UI:
         """
         Device badge for the sidebar wrapped inside a h2 tag.
 
-        The href a link to the anchor of `device()`.
+        The href links to the anchor of `device()`.
 
         Parameters
         ----------
-        device: dict
-            A dictionary containing the device id and device code.
+        device : dict
+            A dictionary containing the device ID, code and optionally name.
 
         Example
         -------
         >>> client = ONCDW()
-        >>> device = {
-        ...     "device_id": "12345",
-        ...     "device_code": "CODE"
-        ... }
-        >>> client.ui.device_sidebar(device)
+        >>> client.ui.device_sidebar({"device_id": "12345", "device_code": "CODE"})
         """
         _device = Device(device)
 
         left = str(_device.get_device_id())
 
-        right = _device.get_device_code()
+        dev_code = _device.get_device_code()
+        dev_name = _device.get_device_name()
+
+        # Combine the Code and the Name, falling back to just the code if name is missing
+        right = f"{dev_name} — {dev_code}" if dev_name else dev_code
+
+        # Keep the anchor tied to the device ID
         href = f"#{_device_anchor(left)}"
 
         return UI.badge(2, left, right, href=href, anchor="", color="lightgreen")

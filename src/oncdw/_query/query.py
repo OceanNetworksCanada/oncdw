@@ -26,11 +26,15 @@ class Query:
                 )
 
     def get_scalar_data(
-        self, source="internal", **kwargs
+        self, source="internal", *, dropna: bool = False, **kwargs
     ) -> tuple[pd.DataFrame, str, int]:
+        """Return scalar data, optionally dropping rows containing missing values.
+
+        By default missing values are retained so time series plots show gaps.
+        """
         df, ylabel, sensor_type_id = self._get_service(source).get_scalar_data(**kwargs)
 
-        return df, ylabel, sensor_type_id
+        return (df.dropna() if dropna else df), ylabel, sensor_type_id
 
     def get_archive_files(self, source="openapi", **kwargs) -> pd.DataFrame:
         return self._get_service(source).get_archive_files(**kwargs)

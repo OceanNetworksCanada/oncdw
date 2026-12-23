@@ -9,6 +9,17 @@ if TYPE_CHECKING:
     from ._client import ONCDW
 
 
+def _select_time_range(date_from: str, key: str) -> str:
+    time_ranges = {"24H": "-P1D", "7D": "-P7D", "2W": "-P14D", "1M": "-P30D"}
+    selected_label = st.segmented_control(
+        "Select Range",
+        options=list(time_ranges),
+        key=key,
+        label_visibility="collapsed",
+    )
+    return time_ranges[selected_label] if selected_label is not None else date_from
+
+
 class Section:
     def __init__(self, client: "ONCDW"):
         self._client = client
@@ -96,38 +107,43 @@ class Section:
         date_from: str = "-P7D",
         date_to: str | None = None,
         shade: bool = False,
+        show_range_control: bool = False,
+        key: str | None = None,
     ):
         """Display time series plots for one-sensor or two-sensor entries.
 
         Parameters
         ----------
         sensors : list[dict | list[dict]]
-            A list where each item is either a single sensor dict or a two-sensor
-            list of sensor dicts. Each sensor dict must contain at least
-            ``sensor_id`` and ``sensor_name``.
-        date_from : str
-            date_from parameter for the web service.
+            Sensor dictionaries or pairs of sensor dictionaries, each containing
+            a sensor ID and name.
+        date_from : str, default "-P7D"
+            Start of the requested time range, also used when no range is selected.
         date_to : str or None, optional
-            date_to parameter for the web service.
+            End of the requested time range.
         shade : bool, default False
-            Whether to show the shaded min-max band around each line or pair.
+            Whether to show the shaded min-max band.
+        show_range_control : bool, default False
+            Show a time-range selector for each sensor or pair. A selection
+            replaces date_from with the corresponding duration.
+        key : str or None, optional
+            Prefix for selector keys. Supply distinct keys when showing the same
+            sensors in multiple sections.
 
         Examples
         --------
         >>> client = ONCDW()
-        >>> sensors = [{"sensor_id": 7684, "sensor_name": "True Heading"}]
-        >>> client.section.time_series(sensors)
         >>> sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
         >>> sensor2 = {"sensor_id": 7712, "sensor_name": "Uncompensated Seafloor Pressure"}
         >>> client.section.time_series([sensor1, [sensor1, sensor2]])
-        >>> client.section.time_series(sensors)
+        >>> client.section.time_series([sensor1], show_range_control=True, key="pressure")
         """
         if not isinstance(sensors, list):
             raise ValueError(
                 f"Invalid sensors format: {sensors}. Expected a list of dicts or two-sensor lists."
             )
 
-        for sensor in sensors:
+        for index, sensor in enumerate(sensors):
             if isinstance(sensor, list):
                 if len(sensor) != 2 or not all(
                     isinstance(item, dict) for item in sensor
@@ -137,22 +153,88 @@ class Section:
                     )
                 sensor1, sensor2 = sensor
                 self._client.ui.sensors_two(sensor1, sensor2)
-                self._client.widget.time_series_two_sensors(
-                    sensor1,
-                    sensor2,
-                    date_from=date_from,
-                    date_to=date_to,
-                    shade=shade,
+                ids = "_".join(
+                    str(s.get("sensorId", s.get("sensor_id"))) for s in sensor
                 )
             elif isinstance(sensor, dict):
                 self._client.ui.sensor(sensor)
-                self._client.widget.time_series(
-                    sensor, date_from=date_from, date_to=date_to, shade=shade
-                )
+                ids = str(sensor.get("sensorId", sensor.get("sensor_id")))
             else:
                 raise ValueError(
                     f"Invalid sensor item: {sensor}. Each item must be a dict or a two-dict list."
                 )
+
+            selected_date_from = date_from
+            if show_range_control:
+                selected_date_from = _select_time_range(
+                    date_from, key=f"{key or 'range'}_{index}_{ids}"
+                )
+
+            if isinstance(sensor, list):
+                self._client.widget.time_series_two_sensors(
+                    sensor1,
+                    sensor2,
+                    date_from=selected_date_from,
+                    date_to=date_to,
+                    shade=shade,
+                    label1=sensor1.get("sensorName", sensor1.get("sensor_name")),
+                    label2=sensor2.get("sensorName", sensor2.get("sensor_name")),
+                )
+            else:
+                self._client.widget.time_series(
+                    sensor, date_from=selected_date_from, date_to=date_to, shade=shade
+                )
+
+    def compare_two_sensors(
+        self,
+        sensor1: dict,
+        sensor2: dict,
+        date_from: str = "-P7D",
+        date_to: str | None = None,
+        show_range_control: bool = False,
+        key: str | None = None,
+    ):
+        """Display a comparison and absolute difference for a pair of sensors.
+
+        Both sensors must have data of the same type at identical, non-missing,
+        unique timestamps. Rejected comparisons are reported in the UI.
+
+        Parameters
+        ----------
+        sensor1, sensor2 : dict
+            Sensor dictionaries containing an ID and name.
+        date_from : str, default "-P7D"
+            Start of the requested time range.
+        date_to : str or None, optional
+            End of the requested time range.
+        show_range_control : bool, default False
+            Show a selector that can replace ``date_from`` with a duration.
+        key : str or None, optional
+            Selector key prefix; use distinct keys for repeated sensor pairs.
+
+        Examples
+        --------
+        >>> client = ONCDW()
+        >>> sensor1 = {"sensor_id": 4182, "sensor_name": "Seafloor Pressure"}
+        >>> sensor2 = {"sensor_id": 7712, "sensor_name": "Uncompensated Seafloor Pressure"}
+        >>> client.section.compare_two_sensors(sensor1, sensor2)
+        """
+        self._client.ui.sensors_two(sensor1, sensor2)
+        if show_range_control:
+            ids = "_".join(
+                str(sensor.get("sensorId", sensor.get("sensor_id")))
+                for sensor in (sensor1, sensor2)
+            )
+            date_from = _select_time_range(date_from, key=f"{key or 'range'}_0_{ids}")
+
+        return self._client.widget.compare_two_sensors(
+            sensor1,
+            sensor2,
+            date_from=date_from,
+            date_to=date_to,
+            label1=sensor1.get("sensorName", sensor1.get("sensor_name")),
+            label2=sensor2.get("sensorName", sensor2.get("sensor_name")),
+        )
 
     def data_preview(self, device: dict):
         """

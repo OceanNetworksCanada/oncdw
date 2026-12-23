@@ -58,9 +58,9 @@ class Internal:
     ) -> tuple[pd.DataFrame, str, int]:
         """
         Return scalar data in a pd.DataFrame by calling internal `ScalarDataAPIService`,
-        together with label (combination of sensor id, name and uofm) and sensor type id.
+        together with a label containing the sensor ID, name and unit, and sensor type ID.
 
-        The dataframe would have no empty cells, and have following columns:
+        The dataframe may contain missing values and has the following columns:
         - datetime
         - min
         - max

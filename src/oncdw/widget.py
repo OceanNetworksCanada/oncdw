@@ -129,6 +129,8 @@ class Widget:
         color2: str = "seagreen",
         shade: bool = True,
         st_wrapper: bool = True,
+        label1: str | None = None,
+        label2: str | None = None,
     ):
         """
         Display time series plots for two given sensors,
@@ -162,11 +164,13 @@ class Widget:
             Color of the second plot and label text used in chart widget, can be a css named color,
             hex color, rgb string and hsl string. For Altair, see
             https://docs.streamlit.io/develop/concepts/configuration/theming-customize-colors-and-borders
-        shade : bool, default False
+        shade : bool, default True
             Whether to show the shaded min-max band around the line.
         st_wrapper : bool, default True
             Bool flag to indicate whether it returns a streamlit object or its underlying object (Altair chart).
             This is useful if the code is run in bare mode like Jupyter notebook (not with `streamlit run`).
+        label1, label2 : str or None, optional
+            Labels for the two sensors in the chart and status messages.
 
         Examples
         --------
@@ -206,17 +210,14 @@ class Widget:
 
         has_df1 = not df1.empty
         has_df2 = not df2.empty
-
         if not has_df1 and not has_df2 and st_wrapper:
             warning_msg = (
                 f"No scalar data available for time series plot of {ylabel1} and {ylabel2}, "
                 f"with date from {date_from} and date to {date_to}."
             )
             return _log_no_data_warning(warning_msg)
-
         if has_df1 and not has_df2:
             return self._chart.time_series(df1, ylabel1, color1, shade, st_wrapper)
-
         if not has_df1 and has_df2:
             return self._chart.time_series(df2, ylabel2, color2, shade, st_wrapper)
 
@@ -231,6 +232,97 @@ class Widget:
             color2,
             shade,
             st_wrapper,
+            label1=label1,
+            label2=label2,
+        )
+
+    @_error_handler
+    def compare_two_sensors(
+        self,
+        sensor1: int | dict,
+        sensor2: int | dict,
+        date_from: str = "-P2D",
+        date_to: str | None = None,
+        color1: str = "royalblue",
+        color2: str = "firebrick",
+        st_wrapper: bool = True,
+        label1: str | None = None,
+        label2: str | None = None,
+    ):
+        """Display two sensor series and their absolute difference.
+
+        Both sensors must have data, the same sensor type, and identical,
+        non-missing, unique timestamps. Timestamp order may differ. Missing
+        measurements remain gaps in the plots. Missing data produces a warning;
+        other invalid comparisons are reported as errors and return None.
+        Default chart labels show sensor names and units without sensor IDs.
+
+        Parameters
+        ----------
+        sensor1, sensor2 : int or dict
+            Sensor IDs or dictionaries containing sensor IDs.
+        date_from, date_to : str or None
+            ISO 8601 dates or durations defining the requested time range.
+            ``date_from`` defaults to ``-P2D`` and ``date_to`` to now.
+        color1, color2 : str
+            Colors of the two sensor lines.
+        st_wrapper : bool, default True
+            Display in Streamlit when true; otherwise return the Altair chart.
+        label1, label2 : str or None, optional
+            Labels for the two sensors in the chart and status messages.
+
+        Examples
+        --------
+        >>> client = ONCDW()
+        >>> client.widget.compare_two_sensors(4182, 7712, date_from="-P2D")
+        """
+        date_from, date_to = parse_datetime_parameters(
+            date_from=date_from, date_to=date_to
+        )
+        sensor_id1 = Sensor(sensor1).get_sensor_id()
+        sensor_id2 = Sensor(sensor2).get_sensor_id()
+        df1, ylabel1, sensor_type1 = self._query.get_scalar_data(
+            source="internal",
+            sensor_id=sensor_id1,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        df2, ylabel2, sensor_type2 = self._query.get_scalar_data(
+            source="internal",
+            sensor_id=sensor_id2,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        ylabel1 = ylabel1.removeprefix(f"{sensor_id1} - ")
+        ylabel2 = ylabel2.removeprefix(f"{sensor_id2} - ")
+        has_df1 = not df1.empty and df1["avg"].notna().any()
+        has_df2 = not df2.empty and df2["avg"].notna().any()
+        if not has_df1 or not has_df2:
+            if not has_df1 and not has_df2:
+                missing_name = "both sensors"
+            elif not has_df1:
+                missing_name = label1 or ylabel1
+            else:
+                missing_name = label2 or ylabel2
+            warning_msg = (
+                f"⚠️ Insufficient telemetry data for comparison: **{missing_name}** is offline or missing "
+                f"over the window from {date_from} to {date_to}. Both sensors must have active data streams to render a comparison."
+            )
+            result = _log_no_data_warning(warning_msg)
+            return result if st_wrapper else None
+
+        return self._chart.compare_two_sensors(
+            df1,
+            ylabel1,
+            sensor_type1,
+            color1,
+            df2,
+            ylabel2,
+            sensor_type2,
+            color2,
+            st_wrapper,
+            label1=label1,
+            label2=label2,
         )
 
     def time_series_multiple(

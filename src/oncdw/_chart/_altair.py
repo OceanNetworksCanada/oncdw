@@ -20,27 +20,28 @@ class Altair:
         shade: bool,
         st_wrapper: bool,
         interactive: bool = True,
+        _configure: bool = True,
     ):
         # --- CUSTOM OCEANOGRAPHIC AXIS CONFIGURATIONS ---
         x_axis_custom = alt.Axis(
             title="UTC",
             titleFontWeight="bold",
             titleFontSize=14,
-            labelAngle=0,               
-            labelAlign="center",        
+            labelAngle=0,
+            labelAlign="center",
             labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
             tickCount=8,
-            grid=True,               
-            gridColor="#e0e0e0",     
-            gridDash=[2, 2]          
+            grid=True,
+            gridColor="#e0e0e0",
+            gridDash=[2, 2],
         )
 
         y_axis_custom = alt.Axis(
-            title=ylabel, 
-            titleColor="black",         
+            title=ylabel,
+            titleColor="black",
             titleFontWeight="bold",
             titleFontSize=14,
-            tickCount=10                
+            tickCount=10,
         )
 
         if shade:
@@ -97,12 +98,10 @@ class Altair:
         if interactive:
             chart = chart.interactive()
 
-        chart = chart.configure_axis(
-            grid=True,
-            gridColor="#e0e0e0",
-            gridDash=[2, 2],       
-            labelFontSize=11
-        )
+        if _configure:
+            chart = chart.configure_axis(
+                grid=True, gridColor="#e0e0e0", gridDash=[2, 2], labelFontSize=11
+            )
 
         return _chart_st_wrapper(chart, st_wrapper)
 
@@ -120,92 +119,201 @@ class Altair:
         st_wrapper,
         label1=None,
         label2=None,
-        interactive=True
+        interactive=True,
     ):
-        import altair as alt
-        import pandas as pd
+        lbl1 = label1 or ylabel1
+        lbl2 = label2 or ylabel2
+        if lbl1 == lbl2:
+            lbl1, lbl2 = f"{lbl1} (#1)", f"{lbl2} (#2)"
+
+        if sensor_type1 == sensor_type2:
+            data1 = df1.assign(label=lbl1)
+            data2 = df2.assign(label=lbl2)
+            df = pd.concat([data1, data2])
+            color = (
+                alt.Color("label:N")
+                .scale(domain=[lbl1, lbl2], range=[color1, color2])
+                .legend(orient="top", labelLimit=1000)
+                .title(None)
+            )
+            line = (
+                alt.Chart(df)
+                .mark_line()
+                .encode(
+                    alt.X("datetime:T").title(None),
+                    alt.Y("avg:Q").scale(zero=False).title(None),
+                    color=color,
+                    tooltip=["label:N", "avg:Q", alt.Tooltip("datetime:T")],
+                )
+            )
+            if shade:
+                band = (
+                    alt.Chart(df)
+                    .mark_errorband()
+                    .encode(
+                        alt.X("datetime:T").title(None),
+                        alt.Y("max:Q").scale(zero=False).title(None),
+                        alt.Y2("min:Q"),
+                        color=color,
+                        tooltip=alt.value(None),
+                    )
+                )
+                chart = alt.layer(band, line)
+            else:
+                chart = line
+        else:
+            chart1 = Altair.time_series(
+                df1, ylabel1, color1, shade, False, interactive=False, _configure=False
+            )
+            chart2 = Altair.time_series(
+                df2, ylabel2, color2, shade, False, interactive=False, _configure=False
+            )
+            chart = alt.layer(chart1, chart2).resolve_scale(y="independent")
+
+        if interactive:
+            chart = chart.interactive()
+        return _chart_st_wrapper(chart, st_wrapper)
+
+    @staticmethod
+    def compare_two_sensors(
+        df1,
+        ylabel1,
+        sensor_type1,
+        color1,
+        df2,
+        ylabel2,
+        sensor_type2,
+        color2,
+        st_wrapper,
+        label1=None,
+        label2=None,
+        interactive=True,
+    ):
+        if (
+            pd.isna(sensor_type1)
+            or pd.isna(sensor_type2)
+            or sensor_type1 != sensor_type2
+        ):
+            raise ValueError("Comparison requires sensors of the same sensor type.")
+        if df1.empty or df2.empty or df1["avg"].isna().all() or df2["avg"].isna().all():
+            raise ValueError("Comparison requires data from both sensors.")
+
+        df1_sorted = df1[["datetime", "avg"]].copy()
+        df2_sorted = df2[["datetime", "avg"]].copy()
+        for data in (df1_sorted, df2_sorted):
+            data["datetime"] = pd.to_datetime(data["datetime"], utc=True).astype(
+                "datetime64[ns, UTC]"
+            )
+            if data["datetime"].isna().any():
+                raise ValueError("Comparison requires non-missing timestamps.")
+            if data["datetime"].duplicated().any():
+                raise ValueError("Comparison requires unique timestamps per sensor.")
+            data.sort_values("datetime", inplace=True, ignore_index=True)
+        if not df1_sorted["datetime"].equals(df2_sorted["datetime"]):
+            raise ValueError(
+                "Comparison requires the same timestamps for both sensors."
+            )
 
         # Check kwargs for explicit labels; otherwise, default to ylabel differentiation
         lbl1 = label1 or (ylabel1 if ylabel1 != ylabel2 else f"{ylabel1} (#1)")
         lbl2 = label2 or (ylabel2 if ylabel1 != ylabel2 else f"{ylabel2} (#2)")
+        if lbl1 == lbl2:
+            lbl1, lbl2 = f"{lbl1} (#1)", f"{lbl2} (#2)"
 
         # --- Clean Oceanographic Axis Configuration ---
         x_axis_custom = alt.Axis(
             title="UTC",
             titleFontWeight="bold",
             titleFontSize=12,
-            labelAngle=0,               
-            labelAlign="center",        
+            labelAngle=0,
+            labelAlign="center",
             labelExpr="[timeFormat(datum.value, '%d %b %Y'), timeFormat(datum.value, '%H:%M:%S')]",
             tickCount=8,
-            grid=True,               
-            gridColor="#e0e0e0",     
-            gridDash=[2, 2]          
-        )
-
-        # --- 1. Prepare and Combine the Line Data ---
-        df1_clean = df1[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
-        df1_clean['Instrument'] = lbl1
-        
-        df2_clean = df2[['datetime', 'avg']].copy().rename(columns={'avg': 'value'})
-        df2_clean['Instrument'] = lbl2
-        
-        combined_lines = pd.concat([df1_clean, df2_clean])
-
-        # --- 2. Build the Comparison Chart (Blue vs Red) ---
-        comparison_chart = alt.Chart(combined_lines).mark_line().encode(
-            x=alt.X("datetime:T", axis=x_axis_custom),
-            y=alt.Y("value:Q", axis=alt.Axis(title=ylabel1, titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
-            color=alt.Color("Instrument:N", scale=alt.Scale(domain=[lbl1, lbl2], range=[color1, color2])),
-            tooltip=["Instrument:N", "value:Q", alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
-        ).properties(width="container", height=280)
-
-        # --- 3. Compute the Absolute Variance (Resilient Time-Alignment) ---
-        df1_sorted = df1[['datetime', 'avg']].sort_values('datetime').copy()
-        df2_sorted = df2[['datetime', 'avg']].sort_values('datetime').copy()
-        
-        # Force identical timestamp precision type to prevent merge alignment crashes
-        df1_sorted['datetime'] = df1_sorted['datetime'].astype('datetime64[ns]')
-        df2_sorted['datetime'] = df2_sorted['datetime'].astype('datetime64[ns]')
-        
-        # merge aligns timestamps perfectly even if there are slight offsets
-        merged = pd.merge(
-            df1_sorted, 
-            df2_sorted, 
-            on='datetime', 
-            how='outer', 
-            suffixes=('_1', '_2')
-        )
-        merged['absolute_difference'] = (merged['avg_1'] - merged['avg_2']).abs()
-
-        # --- 4. Build the Delta Deviation Chart ---
-        diff_chart = alt.Chart(merged).mark_line(stroke="#4b0082").encode( # Dark Purple line
-            x=alt.X("datetime:T", axis=x_axis_custom),
-            y=alt.Y("absolute_difference:Q", axis=alt.Axis(title="Absolute Delta", titleFontWeight="bold", titleFontSize=12)).scale(zero=False),
-            tooltip=[alt.Tooltip("absolute_difference:Q", title="Delta Margin"), alt.Tooltip("yearmonthdatehoursminutesseconds(datetime)", title="datetime")]
-        ).properties(width="container", height=140)
-
-        # --- 5. Synchronize Interactivity (X-Axis) and Stack Vertically ---
-        if interactive:
-            shared_time_axis = alt.selection_interval(
-                bind='scales', 
-                encodings=['x'], 
-                name='time_synchronizer'
-            )
-            comparison_chart = comparison_chart.add_params(shared_time_axis)
-            diff_chart = diff_chart.add_params(shared_time_axis)
-
-        # Concatenate charts vertically and apply global axis aesthetics
-        final_chart = alt.vconcat(comparison_chart, diff_chart).configure_axis(
             grid=True,
             gridColor="#e0e0e0",
             gridDash=[2, 2],
-            labelFontSize=11
         )
 
-        if interactive:
-            final_chart = final_chart.interactive()
+        # --- 1. Prepare and Combine the Line Data ---
+        df1_clean = df1[["datetime", "avg"]].copy().rename(columns={"avg": "value"})
+        df1_clean["Instrument"] = lbl1
 
+        df2_clean = df2[["datetime", "avg"]].copy().rename(columns={"avg": "value"})
+        df2_clean["Instrument"] = lbl2
+
+        combined_lines = pd.concat([df1_clean, df2_clean])
+
+        # --- 2. Build the Comparison Chart (Blue vs Red) ---
+        comparison_chart = (
+            alt.Chart(combined_lines)
+            .mark_line()
+            .encode(
+                x=alt.X("datetime:T", axis=x_axis_custom),
+                y=alt.Y(
+                    "value:Q",
+                    axis=alt.Axis(
+                        title=ylabel1, titleFontWeight="bold", titleFontSize=12
+                    ),
+                ).scale(zero=False),
+                color=alt.Color(
+                    "Instrument:N",
+                    scale=alt.Scale(domain=[lbl1, lbl2], range=[color1, color2]),
+                ),
+                tooltip=[
+                    "Instrument:N",
+                    "value:Q",
+                    alt.Tooltip(
+                        "yearmonthdatehoursminutesseconds(datetime)", title="datetime"
+                    ),
+                ],
+            )
+            .properties(width="container", height=280)
+        )
+
+        merged = pd.merge(
+            df1_sorted,
+            df2_sorted,
+            on="datetime",
+            suffixes=("_1", "_2"),
+            validate="one_to_one",
+        )
+        merged["absolute_difference"] = (merged["avg_1"] - merged["avg_2"]).abs()
+
+        # --- 4. Build the Delta Deviation Chart ---
+        diff_chart = (
+            alt.Chart(merged)
+            .mark_line(stroke="#4b0082")
+            .encode(  # Dark Purple line
+                x=alt.X("datetime:T", axis=x_axis_custom),
+                y=alt.Y(
+                    "absolute_difference:Q",
+                    axis=alt.Axis(
+                        title="Absolute Delta", titleFontWeight="bold", titleFontSize=12
+                    ),
+                ).scale(zero=False),
+                tooltip=[
+                    alt.Tooltip("absolute_difference:Q", title="Delta Margin"),
+                    alt.Tooltip(
+                        "yearmonthdatehoursminutesseconds(datetime)", title="datetime"
+                    ),
+                ],
+            )
+            .properties(width="container", height=140)
+        )
+
+        # --- 5. Synchronize Interactivity (X-Axis) and Stack Vertically ---
+        if interactive:
+            shared_time_axis = alt.selection_interval(bind="scales", encodings=["x"])
+            comparison_chart = comparison_chart.add_params(shared_time_axis)
+
+        # Concatenate charts vertically and apply global axis aesthetics
+        final_chart = (
+            alt.vconcat(comparison_chart, diff_chart)
+            .resolve_scale(x="shared")
+            .configure_axis(
+                grid=True, gridColor="#e0e0e0", gridDash=[2, 2], labelFontSize=11
+            )
+        )
         return _chart_st_wrapper(final_chart, st_wrapper)
 
     @staticmethod
